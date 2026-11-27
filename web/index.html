@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pacific Surface Charts</title>
+<meta name="description" content="NOAA Pacific surface analyses, West and East combined into one chart, updated automatically.">
+<meta name="theme-color" content="#0b1622">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1622'/%3E%3Cpath d='M4 20c4-6 8-6 12 0s8 6 12 0' stroke='%232ec4b6' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: calm forecaster's light table — fast, quiet, the chart is the hero.
+IDEA: a lightbox of fax charts, West + East Pacific stitched into one sheet.
+PICTURE: the combined chart itself, filling the screen, zoomable.
+COLOUR and TYPE: deep Pacific navy, white chart paper, one swell-teal accent; Space Grotesk + Inter.
+LAYOUT: slim top bar with set tabs, chart stage, film strip of thumbnails beneath.
+*/
+:root{--bg:#0b1622;--panel:#122233;--line:#1f3448;--ink:#e8eef4;--mute:#8aa0b4;--accent:#2ec4b6}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button,a.btn{font:inherit;color:inherit;cursor:pointer}
+header{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font:600 18px/1.1 "Space Grotesk",sans-serif;margin:0;letter-spacing:-.01em;white-space:nowrap}
+h1 span{color:var(--accent)}
+.tabs{display:flex;gap:4px;background:var(--panel);padding:3px;border-radius:10px;overflow-x:auto}
+.tabs button{flex:none;border:0;background:none;padding:7px 14px;border-radius:8px;color:var(--mute);font-weight:500}
+.tabs button[aria-selected=true]{background:var(--accent);color:#062420}
+.spacer{flex:1}
+.tools{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.tools button,.tools a{border:1px solid var(--line);background:var(--panel);border-radius:8px;height:36px;min-width:36px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;color:var(--ink);font-size:14px;white-space:nowrap}
+.tools button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+:is(.tools button,.tools a,.tabs button,.strip button,.nav):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.utc{color:var(--mute);font-size:13px;white-space:nowrap}
+main{flex:1;display:flex;flex-direction:column;min-height:0}
+.info{display:flex;align-items:baseline;gap:12px;padding:10px 16px 6px;flex-wrap:wrap}
+.info h2{font:600 20px/1.2 "Space Grotesk",sans-serif;margin:0}
+.sub{color:var(--mute);font-size:13px}
+.badge{font-size:12px;padding:2px 8px;border-radius:99px;background:rgba(46,196,182,.15);color:var(--accent);font-weight:600;white-space:nowrap}
+.badge:empty{display:none}
+.stage{flex:1;position:relative;overflow:hidden;margin:0 16px;border-radius:10px;background:#0e1c2a;cursor:grab;touch-action:none}
+.stage.drag{cursor:grabbing}
+.sheet{position:absolute;left:0;top:0;transform-origin:0 0;background:#fff;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+.sheet img{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-drag:none}
+.sheet.night{filter:invert(1) hue-rotate(180deg) brightness(.92)}
+.seam{position:absolute;top:0;bottom:0;border-left:1px dashed rgba(220,40,40,.6);display:none}
+.showseam .seam{display:block}
+.status{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);pointer-events:none;text-align:center;padding:20px}
+.nav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:64px;border:0;border-radius:10px;background:rgba(11,22,34,.75);color:var(--ink);font-size:24px}
+.nav.prev{left:10px}.nav.next{right:10px}
+.scrub{display:none;align-items:center;gap:12px;padding:10px 16px 0}
+.scrub.on{display:flex}
+.scrub input{flex:1;accent-color:var(--accent);height:28px}
+.strip{display:flex;gap:10px;overflow-x:auto;padding:12px 16px 14px;scroll-snap-type:x mandatory}
+.strip button{flex:none;scroll-snap-align:start;width:150px;border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:6px;text-align:left}
+.strip button[aria-current=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.thumb{height:70px;border-radius:6px;background:#fff center/cover no-repeat}
+.strip b{display:block;font-size:13px;font-weight:600;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.strip small{color:var(--mute);font-size:12px;white-space:nowrap}
+.help{color:var(--mute);font-size:12px;padding:0 16px 10px;display:flex;gap:12px;flex-wrap:wrap}
+.help a{color:var(--mute)}
+@media(max-width:700px){.utc,.help,.tools .hide-sm{display:none}h1{font-size:16px}.tabs button{padding:6px 10px}.stage{margin:0 8px}.nav{width:36px}.strip button{width:120px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Pacific <span>Surface Charts</span></h1>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="spacer"></div>
+  <div class="tools">
+    <span class="utc" id="utc"></span>
+    <button id="play" title="Animate (Space)" aria-pressed="false">▶ Loop</button>
+    <button id="night" title="Invert chart for night viewing (N)" aria-pressed="false">Night</button>
+    <button id="seam" class="hide-sm" title="Show where West and East join (S)" aria-pressed="false">Seam</button>
+    <button id="fit" title="Fit to screen (0)">Fit</button>
+    <a id="dl" class="btn" title="Download this chart" download>↓</a>
+  </div>
+</header>
+<main>
+  <div class="info"><h2 id="title">Loading…</h2><span class="badge" id="badge"></span><span class="sub" id="sub"></span></div>
+  <div class="scrub" id="scrub"><span class="sub" id="scrubFrom"></span><input type="range" id="range" min="0" max="0" value="0" aria-label="Archive time"><span class="sub" id="scrubTo"></span></div>
+  <div class="stage" id="stage">
+    <div class="sheet" id="sheet"><img id="img" alt=""><div class="seam" id="seamline"></div></div>
+    <div class="status" id="status"></div>
+    <button class="nav prev" id="prev" aria-label="Previous chart">‹</button>
+    <button class="nav next" id="next" aria-label="Next chart">›</button>
+  </div>
+  <nav class="strip" id="strip" aria-label="Charts"></nav>
+  <div class="help"><span>← → change chart · scroll or pinch to zoom · drag to pan · double-click zoom · 0 fit · Space loop · N night</span><span class="spacer"></span><span id="updated"></span><a href="https://www.weather.gov/marine/ptreyes" target="_blank" rel="noopener">Source: NWS Pt. Reyes radiofax</a></div>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const stage=$('stage'),sheet=$('sheet'),img=$('img'),strip=$('strip'),status=$('status');
+const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MONS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const parse=s=>new Date(s.replace('Z',':00Z'));
+const fmtDate=d=>`${DAYS[d.getUTCDay()]} ${MONS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+const hst=d=>d.toLocaleString('en-US',{timeZone:'Pacific/Honolulu',weekday:'short',hour:'numeric',minute:'2-digit'});
+const ago=d=>{const m=Math.round((Date.now()-d)/6e4);return m<60?`${m} min ago`:m<1440?`${Math.round(m/60)} hr ago`:`${Math.round(m/1440)} days ago`};
+
+let M=null,setKey='surface',items=[],idx=0,view={s:1,x:0,y:0},night=false,timer=null,seamOn=false;
+try{const p=JSON.parse(localStorage.getItem('psc')||'{}');if(p.set)setKey=p.set;night=!!p.night;}catch(e){}
+const save=()=>{try{localStorage.setItem('psc',JSON.stringify({set:setKey,night}))}catch(e){}};
+
+function analysisItem(a,latest){
+  const v=parse(a.valid);
+  return {kind:'analysis',t:'Surface analysis',vt:a.cycle,file:a.file,thumb:a.thumb,w:a.w||2639,h:a.h||1728,
+    badge:latest?'Latest · West + East':'West + East combined',
+    sub:`${fmtDate(v)} · ${hst(v)} HST · issued ${ago(parse(a.issued))}`,short:fmtDate(v)+(latest?' · latest':''),dl:`pacific-surface-${a.file.split('/').pop()}`};
+}
+function singleItem(c){
+  return {kind:'single',t:c.title,vt:c.vt,file:c.file,thumb:c.thumb,w:c.w,h:c.h,
+    badge:c.lead?`+${c.lead} hr`:'Analysis',sub:[c.note,`issued ${ago(parse(c.issued))}`].filter(Boolean).join(' · '),
+    short:c.lead?`+${c.lead} hr`:'analysis',dl:`${c.id}.png`};
+}
+const SETS={
+  surface:{name:'Surface',build:()=>[...M.analyses.slice(0,4).map((a,i)=>analysisItem(a,i===0)),...(M.sets.surface||[]).map(singleItem)]},
+  archive:{name:'Archive',build:()=>M.analyses.slice().reverse().map((a,i,arr)=>analysisItem(a,i===arr.length-1))},
+  waves:{name:'Waves',build:()=>(M.sets.waves||[]).map(singleItem)},
+  upper:{name:'500 mb',build:()=>(M.sets.upper||[]).map(singleItem)},
+};
+
+function renderTabs(){$('tabs').innerHTML=Object.entries(SETS).map(([k,s])=>`<button role="tab" aria-selected="${k===setKey}" data-k="${k}">${s.name}</button>`).join('');}
+function renderStrip(){
+  strip.innerHTML=items.map((it,i)=>`<button data-i="${i}" aria-current="${i===idx}"><div class="thumb" style="background-image:url('${esc(it.thumb)}')"></div><b>${esc(it.t)} ${esc(it.vt)}</b><small>${esc(it.short)}</small></button>`).join('');
+  const isArch=setKey==='archive'&&items.length>1;
+  $('scrub').classList.toggle('on',isArch);
+  if(isArch){$('range').max=items.length-1;$('scrubFrom').textContent=items[0].short.split(' · ')[0];$('scrubTo').textContent='Now';}
+}
+
+function show(i,keepView){
+  if(!items.length){$('title').textContent='No charts yet';status.textContent='The first update hasn’t run yet. Check back in a few minutes.';return;}
+  idx=(i+items.length)%items.length;const it=items[idx];
+  $('title').textContent=`${it.t} · ${it.vt}`;$('badge').textContent=it.badge;$('sub').textContent=it.sub;
+  $('dl').href=it.file;$('dl').setAttribute('download',it.dl);
+  sheet.style.width=it.w+'px';sheet.style.height=it.h+'px';
+  const sl=$('seamline');sl.style.display=it.kind==='analysis'&&seamOn?'block':'none';sl.style.left=(M.stitch.offset_x/it.w*100)+'%';
+  if(!keepView)status.textContent='Loading chart…';
+  img.onload=()=>{status.textContent='';if(it.kind==='single'&&img.naturalWidth&&(it.w!==img.naturalWidth)){it.w=img.naturalWidth;it.h=img.naturalHeight;sheet.style.width=it.w+'px';sheet.style.height=it.h+'px';if(!keepView)fit();}};
+  img.onerror=()=>{status.textContent='Couldn’t load this chart.'};
+  img.src=it.file;
+  if(!keepView)fit();
+  strip.querySelectorAll('button').forEach((b,j)=>b.setAttribute('aria-current',j===idx));
+  strip.children[idx]?.scrollIntoView({block:'nearest',inline:'nearest',behavior:keepView?'auto':'smooth'});
+  $('range').value=idx;
+  // preload neighbours for smooth stepping/looping
+  [idx+1,idx-1].forEach(j=>{const n=items[(j+items.length)%items.length];if(n){const p=new Image();p.src=n.file;}});
+}
+
+function apply(){sheet.style.transform=`translate(${view.x}px,${view.y}px) scale(${view.s})`}
+function fit(){const w=sheet.offsetWidth,h=sheet.offsetHeight,W=stage.clientWidth,H=stage.clientHeight;if(!w||!h)return;
+  const s=Math.min(W/w,H/h)*0.98;view={s,x:(W-w*s)/2,y:(H-h*s)/2};apply();}
+function zoomAt(f,cx,cy){const ns=Math.max(0.05,Math.min(4,view.s*f));f=ns/view.s;view.x=cx-(cx-view.x)*f;view.y=cy-(cy-view.y)*f;view.s=ns;apply();}
+
+function load(keepIdx){
+  if(!SETS[setKey])setKey='surface';
+  stopLoop();items=SETS[setKey].build();
+  idx=keepIdx!=null?Math.min(keepIdx,items.length-1):(setKey==='archive'?items.length-1:0);
+  renderTabs();renderStrip();show(idx);save();
+}
+
+async function fetchManifest(){
+  const r=await fetch('data/manifest.json?t='+Date.now(),{cache:'no-store'});
+  if(!r.ok)throw new Error(r.status);return r.json();
+}
+async function init(){
+  try{M=await fetchManifest();}catch(e){$('title').textContent='No charts yet';status.textContent='The first update hasn’t run yet. Check back in a few minutes.';return;}
+  $('updated').textContent=`Updated ${ago(parse(M.updated))}`;load();
+}
+// Pick up new charts while the page is open.
+setInterval(async()=>{try{const n=await fetchManifest();if(n.updated!==M?.updated){const cur=items[idx]?.file;M=n;$('updated').textContent=`Updated ${ago(parse(M.updated))}`;if(!timer){items=SETS[setKey].build();const k=items.findIndex(x=>x.file===cur);renderStrip();show(k<0?0:k,true);}}}catch(e){}},5*60e3);
+
+// events
+$('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b){setKey=b.dataset.k;load();}});
+strip.addEventListener('click',e=>{const b=e.target.closest('button');if(b){stopLoop();show(+b.dataset.i);}});
+$('range').addEventListener('input',e=>{stopLoop();show(+e.target.value,true)});
+$('prev').onclick=()=>{stopLoop();show(idx-1,true)};$('next').onclick=()=>{stopLoop();show(idx+1,true)};
+$('fit').onclick=fit;
+$('night').onclick=()=>{night=!night;$('night').setAttribute('aria-pressed',night);sheet.classList.toggle('night',night);save();};
+$('seam').onclick=()=>{seamOn=!seamOn;$('seam').setAttribute('aria-pressed',seamOn);if(items[idx])show(idx,true);};
+function stopLoop(){if(timer){clearInterval(timer);timer=null;$('play').setAttribute('aria-pressed','false');$('play').textContent='▶ Loop';}}
+$('play').onclick=()=>{if(timer)return stopLoop();
+  // Surface tab: loop the analyses oldest→newest. Archive: loop everything. Others: step through.
+  let seq=items.map((it,i)=>i);
+  if(setKey==='surface')seq=items.map((it,i)=>it.kind==='analysis'?i:-1).filter(i=>i>=0).reverse();
+  if(seq.length<2)return;
+  let k=0;show(seq[0],true);$('play').setAttribute('aria-pressed','true');$('play').textContent='❚❚ Stop';
+  timer=setInterval(()=>{k=(k+1)%seq.length;show(seq[k],true)},setKey==='archive'?500:1200);};
+
+stage.addEventListener('wheel',e=>{e.preventDefault();const r=stage.getBoundingClientRect();zoomAt(Math.exp(-e.deltaY*0.0015),e.clientX-r.left,e.clientY-r.top)},{passive:false});
+stage.addEventListener('dblclick',e=>{if(e.target.closest('.nav'))return;const r=stage.getBoundingClientRect();zoomAt(2,e.clientX-r.left,e.clientY-r.top)});
+const ptrs=new Map();let pinch=null;
+stage.addEventListener('pointerdown',e=>{if(e.target.closest('.nav'))return;stage.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});stage.classList.add('drag');
+  if(ptrs.size===2){const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y)};}});
+stage.addEventListener('pointermove',e=>{const p=ptrs.get(e.pointerId);if(!p)return;
+  if(ptrs.size===2&&pinch){ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});const [a,b]=[...ptrs.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);const r=stage.getBoundingClientRect();
+    zoomAt(d/pinch.d,(a.x+b.x)/2-r.left,(a.y+b.y)/2-r.top);pinch.d=d;return;}
+  view.x+=e.clientX-p.x;view.y+=e.clientY-p.y;ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});apply();});
+const up=e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(!ptrs.size)stage.classList.remove('drag')};
+stage.addEventListener('pointerup',up);stage.addEventListener('pointercancel',up);
+addEventListener('keydown',e=>{if(e.target.closest?.('input,textarea')||e.metaKey||e.ctrlKey)return;
+  const k=e.key;if(k==='ArrowRight'){stopLoop();show(idx+1,true)}else if(k==='ArrowLeft'){stopLoop();show(idx-1,true)}
+  else if(k==='0')fit();else if(k==='+'||k==='=')zoomAt(1.25,stage.clientWidth/2,stage.clientHeight/2);
+  else if(k==='-')zoomAt(0.8,stage.clientWidth/2,stage.clientHeight/2);
+  else if(k===' '){e.preventDefault();$('play').click()}else if(k==='n'||k==='N')$('night').click();
+  else if(k==='s'||k==='S')$('seam').click();});
+const ro=new ResizeObserver(()=>fit());ro.observe(stage);
+
+const tick=()=>{const d=new Date();$('utc').textContent=`${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')}Z · ${hst(d)} HST`};
+tick();setInterval(tick,30e3);
+$('night').setAttribute('aria-pressed',night);sheet.classList.toggle('night',night);
+init();
+}
+</script>
+</body>
+</html>
