@@ -1,0 +1,54 @@
+name: Update charts
+
+on:
+  schedule:
+    - cron: "*/20 * * * *"   # check NOAA every 20 min (GitHub may delay scheduled runs a little)
+  workflow_dispatch:          # "Run workflow" button in the Actions tab
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install pillow==11.* requests==2.*
+
+      - name: Fetch and stitch charts
+        id: update
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          REPO="${{ github.event.repository.name }}"
+          if [ "$REPO" = "$OWNER.github.io" ]; then SITE="https://$OWNER.github.io"; else SITE="https://$OWNER.github.io/$REPO"; fi
+          FORCE=""
+          if [ "${{ github.event_name }}" != "schedule" ]; then FORCE="--force"; fi
+          python scripts/update.py --site-url "$SITE" --out _site --web web $FORCE
+
+      - if: steps.update.outputs.changed == 'true'
+        uses: actions/configure-pages@v5
+
+      - if: steps.update.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - if: steps.update.outputs.changed == 'true'
+        id: deploy
+        uses: actions/deploy-pages@v4
