@@ -56,7 +56,9 @@ main{flex:1;display:flex;flex-direction:column;min-height:0}
 .strip{display:flex;gap:10px;overflow-x:auto;padding:12px 16px 14px;scroll-snap-type:x mandatory}
 .strip button{flex:none;scroll-snap-align:start;width:150px;border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:6px;text-align:left}
 .strip button[aria-current=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-.thumb{height:70px;border-radius:6px;background:#fff center/cover no-repeat}
+.thumb{height:70px;border-radius:6px;background:#fff;overflow:hidden}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.scrub select{font:inherit;font-size:13px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;height:32px;padding:0 8px}
 .strip b{display:block;font-size:13px;font-weight:600;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .strip small{color:var(--mute);font-size:12px;white-space:nowrap}
 .help{color:var(--mute);font-size:12px;padding:0 16px 10px;display:flex;gap:12px;flex-wrap:wrap}
@@ -80,7 +82,7 @@ main{flex:1;display:flex;flex-direction:column;min-height:0}
 </header>
 <main>
   <div class="info"><h2 id="title">Loading…</h2><span class="badge" id="badge"></span><span class="sub" id="sub"></span></div>
-  <div class="scrub" id="scrub"><span class="sub" id="scrubFrom"></span><input type="range" id="range" min="0" max="0" value="0" aria-label="Archive time"><span class="sub" id="scrubTo"></span></div>
+  <div class="scrub" id="scrub"><select id="period" aria-label="Archive period"><option value="3">Last 3 days</option><option value="7">Last week</option><option value="30">Last month</option><option value="90">Last 3 months</option><option value="0">Everything</option></select><span class="sub" id="scrubFrom"></span><input type="range" id="range" min="0" max="0" value="0" aria-label="Archive time"><span class="sub" id="scrubTo"></span></div>
   <div class="stage" id="stage">
     <div class="sheet" id="sheet"><img id="img" alt=""><div class="seam" id="seamline"></div></div>
     <div class="status" id="status"></div>
@@ -99,11 +101,11 @@ const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MONS=['Jan','Feb','Mar','
 const parse=s=>new Date(s.replace('Z',':00Z'));
 const fmtDate=d=>`${DAYS[d.getUTCDay()]} ${MONS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 const hst=d=>d.toLocaleString('en-US',{timeZone:'Pacific/Honolulu',weekday:'short',hour:'numeric',minute:'2-digit'});
-const ago=d=>{const m=Math.round((Date.now()-d)/6e4);return m<60?`${m} min ago`:m<1440?`${Math.round(m/60)} hr ago`:`${Math.round(m/1440)} days ago`};
+const ago=d=>{const m=Math.max(0,Math.round((Date.now()-d)/6e4));return m<2?'just now':m<60?`${m} min ago`:m<1440?`${Math.round(m/60)} hr ago`:`${Math.round(m/1440)} days ago`};
 
-let M=null,setKey='surface',items=[],idx=0,view={s:1,x:0,y:0},night=false,timer=null,seamOn=false;
-try{const p=JSON.parse(localStorage.getItem('psc')||'{}');if(p.set)setKey=p.set;night=!!p.night;}catch(e){}
-const save=()=>{try{localStorage.setItem('psc',JSON.stringify({set:setKey,night}))}catch(e){}};
+let M=null,setKey='surface',items=[],idx=0,view={s:1,x:0,y:0},night=false,timer=null,seamOn=false,period=7;
+try{const p=JSON.parse(localStorage.getItem('psc')||'{}');if(p.set)setKey=p.set;night=!!p.night;if(p.period!=null)period=+p.period;}catch(e){}
+const save=()=>{try{localStorage.setItem('psc',JSON.stringify({set:setKey,night,period}))}catch(e){}};
 
 function analysisItem(a,latest){
   const v=parse(a.valid);
@@ -118,21 +120,22 @@ function singleItem(c){
 }
 const SETS={
   surface:{name:'Surface',build:()=>[...M.analyses.slice(0,4).map((a,i)=>analysisItem(a,i===0)),...(M.sets.surface||[]).map(singleItem)]},
-  archive:{name:'Archive',build:()=>M.analyses.slice().reverse().map((a,i,arr)=>analysisItem(a,i===arr.length-1))},
+  archive:{name:'Archive',build:()=>{const cut=period?Date.now()-period*864e5:0;return M.analyses.filter(a=>parse(a.valid)>=cut).reverse().map((a,i,arr)=>analysisItem(a,i===arr.length-1));}},
   waves:{name:'Waves',build:()=>(M.sets.waves||[]).map(singleItem)},
   upper:{name:'500 mb',build:()=>(M.sets.upper||[]).map(singleItem)},
 };
 
 function renderTabs(){$('tabs').innerHTML=Object.entries(SETS).map(([k,s])=>`<button role="tab" aria-selected="${k===setKey}" data-k="${k}">${s.name}</button>`).join('');}
 function renderStrip(){
-  strip.innerHTML=items.map((it,i)=>`<button data-i="${i}" aria-current="${i===idx}"><div class="thumb" style="background-image:url('${esc(it.thumb)}')"></div><b>${esc(it.t)} ${esc(it.vt)}</b><small>${esc(it.short)}</small></button>`).join('');
-  const isArch=setKey==='archive'&&items.length>1;
-  $('scrub').classList.toggle('on',isArch);
-  if(isArch){$('range').max=items.length-1;$('scrubFrom').textContent=items[0].short.split(' · ')[0];$('scrubTo').textContent='Now';}
+  strip.innerHTML=items.map((it,i)=>`<button data-i="${i}" aria-current="${i===idx}"><div class="thumb"><img loading="lazy" alt="" src="${esc(it.thumb)}"></div><b>${esc(it.t)} ${esc(it.vt)}</b><small>${esc(it.short)}</small></button>`).join('');
+  const isArch=setKey==='archive';
+  $('scrub').classList.toggle('on',isArch);$('period').value=String(period);
+  $('range').style.visibility=items.length>1?'visible':'hidden';
+  if(isArch&&items.length){$('range').max=items.length-1;$('scrubFrom').textContent=items[0].short.split(' · ')[0];$('scrubTo').textContent='Now';}
 }
 
 function show(i,keepView){
-  if(!items.length){$('title').textContent='No charts yet';status.textContent='The first update hasn’t run yet. Check back in a few minutes.';return;}
+  if(!items.length){img.removeAttribute('src');$('badge').textContent='';$('sub').textContent='';if(setKey==='archive'){$('title').textContent='No charts in this period';status.textContent='Pick a longer period above.';}else{$('title').textContent='No charts yet';status.textContent='The first update hasn’t run yet. Check back in a few minutes.';}return;}
   idx=(i+items.length)%items.length;const it=items[idx];
   $('title').textContent=`${it.t} · ${it.vt}`;$('badge').textContent=it.badge;$('sub').textContent=it.sub;
   $('dl').href=it.file;$('dl').setAttribute('download',it.dl);
@@ -177,6 +180,7 @@ setInterval(async()=>{try{const n=await fetchManifest();if(n.updated!==M?.update
 $('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b){setKey=b.dataset.k;load();}});
 strip.addEventListener('click',e=>{const b=e.target.closest('button');if(b){stopLoop();show(+b.dataset.i);}});
 $('range').addEventListener('input',e=>{stopLoop();show(+e.target.value,true)});
+$('period').addEventListener('change',e=>{period=+e.target.value;load();});
 $('prev').onclick=()=>{stopLoop();show(idx-1,true)};$('next').onclick=()=>{stopLoop();show(idx+1,true)};
 $('fit').onclick=fit;
 $('night').onclick=()=>{night=!night;$('night').setAttribute('aria-pressed',night);sheet.classList.toggle('night',night);save();};
@@ -201,7 +205,7 @@ stage.addEventListener('pointermove',e=>{const p=ptrs.get(e.pointerId);if(!p)ret
   view.x+=e.clientX-p.x;view.y+=e.clientY-p.y;ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});apply();});
 const up=e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(!ptrs.size)stage.classList.remove('drag')};
 stage.addEventListener('pointerup',up);stage.addEventListener('pointercancel',up);
-addEventListener('keydown',e=>{if(e.target.closest?.('input,textarea')||e.metaKey||e.ctrlKey)return;
+addEventListener('keydown',e=>{if(e.target.closest?.('input,textarea,select')||e.metaKey||e.ctrlKey)return;
   const k=e.key;if(k==='ArrowRight'){stopLoop();show(idx+1,true)}else if(k==='ArrowLeft'){stopLoop();show(idx-1,true)}
   else if(k==='0')fit();else if(k==='+'||k==='=')zoomAt(1.25,stage.clientWidth/2,stage.clientHeight/2);
   else if(k==='-')zoomAt(0.8,stage.clientWidth/2,stage.clientHeight/2);

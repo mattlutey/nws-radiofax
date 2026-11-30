@@ -3,7 +3,8 @@
 analyses into one chart, keep a rolling archive, and write a static site.
 
 The previous state (manifest + archived images) is pulled from the live site,
-so nothing large is ever committed to git.
+so nothing large is ever committed to git. In GitHub Actions the build folder is
+also kept in the Actions cache between runs, so only missing files are downloaded.
 
 Exit behaviour: writes `changed=true|false` to $GITHUB_OUTPUT (if set).
 """
@@ -161,7 +162,8 @@ def main():
     ap.add_argument("--site-url", help="Live site URL to restore previous state from")
     ap.add_argument("--out", default="_site")
     ap.add_argument("--web", default="web", help="Folder with index.html etc.")
-    ap.add_argument("--keep-days", type=int, default=14)
+    ap.add_argument("--keep-days", type=int, default=0, help="Archive age limit in days (0 = keep forever)")
+    ap.add_argument("--max-mb", type=float, default=900, help="Size cap for the published site; oldest analyses are dropped past it")
     ap.add_argument("--force", action="store_true", help="Rebuild site even if no chart changed")
     args = ap.parse_args()
 
@@ -185,21 +187,24 @@ def main():
         _gh_output(False)
         return
 
-    # 2. Fresh build dir, with site files + previously published images.
-    if out.exists() and args.site_url:
-        shutil.rmtree(out)
+    # 2. Build dir: may already hold images restored from the Actions cache.
+    #    Anything still missing is fetched from the live site below.
     out.mkdir(parents=True, exist_ok=True)
     web = Path(args.web)
     if web.exists():
         shutil.copytree(web, out, dirs_exist_ok=True)
 
     now = dt.datetime.now(dt.timezone.utc)
-    cutoff = now - dt.timedelta(days=args.keep_days)
-    keep = {v: a for v, a in prev_analyses.items()
-            if dt.datetime.strptime(v, "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc) >= cutoff}
+    if args.keep_days > 0:
+        cutoff = now - dt.timedelta(days=args.keep_days)
+        keep = {v: a for v, a in prev_analyses.items()
+                if dt.datetime.strptime(v, "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc) >= cutoff}
+    else:
+        keep = dict(prev_analyses)
     restore = [p for a in keep.values() for p in (a["file"], a["thumb"])]
     restore += [p for it in prev_singles.values() for p in (it["file"], it["thumb"])]
     missing = restore_files(s, args.site_url, out, restore)
+    log(f"Archive: {len(keep)} analyses ({len(restore) - len(missing)} files present or restored)")
     if missing:
         log(f"Could not restore {len(missing)} files; dropping them from manifest")
         keep = {v: a for v, a in keep.items() if a["file"] not in missing}
@@ -259,8 +264,29 @@ def main():
         _gh_output(False)
         return
 
-    # 5. Manifest.
+    # 5. Size cap: GitHub Pages sites must stay under 1 GB. Drop the oldest analyses past --max-mb.
     analyses = sorted(keep.values(), key=lambda a: a["valid"], reverse=True)
+    fsize = lambda p: (out / p).stat().st_size if (out / p).exists() else 0
+    budget = args.max_mb * 1024 * 1024 - sum(fsize(p) for it in singles.values() for p in (it["file"], it["thumb"]))
+    used, kept = 0, []
+    for a in analyses:
+        used += fsize(a["file"]) + fsize(a["thumb"])
+        if used > budget and kept:
+            log(f"Size cap {args.max_mb:g} MB reached; dropping {len(analyses) - len(kept)} oldest analyses")
+            break
+        kept.append(a)
+    analyses = kept
+
+    # 6. Remove files no longer referenced (e.g. pruned, or stale in the cache).
+    referenced = {p for a in analyses for p in (a["file"], a["thumb"])}
+    referenced |= {p for it in singles.values() for p in (it["file"], it["thumb"])}
+    charts_dir = out / "charts"
+    if charts_dir.exists():
+        for f in charts_dir.rglob("*"):
+            if f.is_file() and f.relative_to(out).as_posix() not in referenced:
+                f.unlink()
+
+    # 7. Manifest.
     sets = {k: [{"id": cid, "title": title, "vt": vt, "lead": lead, "note": note, **singles[cid]}
                 for cid, title, vt, lead, note in v if cid in singles]
             for k, v in SINGLES.items()}
