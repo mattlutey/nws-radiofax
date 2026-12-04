@@ -7,6 +7,11 @@ on:
     # (GitHub may start scheduled runs a little late when it's busy.)
     - cron: "5 1-23/2 * * *"
   workflow_dispatch:          # "Run workflow" button in the Actions tab
+    inputs:
+      backfill_from:
+        description: "Optional: add past analyses from NCEI's archive starting this date (YYYY-MM-DD)"
+        required: false
+        default: ""
   push:
     branches: [main]
 
@@ -44,6 +49,8 @@ jobs:
 
       - name: Fetch and stitch charts
         id: update
+        env:
+          BACKFILL_FROM: ${{ inputs.backfill_from }}
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           REPO="${{ github.event.repository.name }}"
@@ -52,7 +59,9 @@ jobs:
           if [ "${{ github.event_name }}" != "schedule" ]; then FORCE="--force"; fi
           # --keep-days 0 keeps the archive forever; --max-mb drops the oldest charts
           # only if the site nears GitHub Pages' 1 GB limit.
-          python scripts/update.py --site-url "$SITE" --out _site --web web --keep-days 0 --max-mb 900 $FORCE
+          BACKFILL=""
+          if [ -n "$BACKFILL_FROM" ]; then BACKFILL="--backfill-from $BACKFILL_FROM"; fi
+          python scripts/update.py --site-url "$SITE" --out _site --web web --keep-days 0 --max-mb 900 $FORCE $BACKFILL
 
       - if: steps.update.outputs.changed == 'true'
         uses: actions/configure-pages@v6
