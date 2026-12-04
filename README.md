@@ -10,6 +10,11 @@ NOAA Pacific surface analyses from the [NWS Point Reyes radiofax page](https://w
 - `web/index.html` is the viewer. It has Surface, Archive (with a period picker, time slider and loop), Waves and 500 mb tabs, plus zoom/pan, Night mode and PNG download.
 - Images aren't committed to git. The archive lives on the published site and is kept between runs in the Actions cache, so each run downloads only what's missing.
 
+## Backfilling older charts
+NOAA only serves the latest charts, but NCEI keeps a permanent archive (`ncei.noaa.gov/data/ncep-charts/access/YYYY/MM/DD/`). To add past analyses, open Actions → Update charts → Run workflow and enter a start date in **backfill_from** (e.g. `2026-06-21`). Cycles already in the archive are left alone, and NCEI posts each month a few days after it ends.
+- NCEI never archives PYBA07 (18Z East), so backfilled 18Z charts show only the West half and are labelled "West only".
+- Cycles where NCEI is missing the West half (or the East half for 00/06/12Z) are skipped.
+
 ## Storage
 - Each combined chart plus its thumbnail is about 140 KB. At 4 a day, that's roughly 200 MB a year.
 - GitHub Pages sites must stay under 1 GB. The archive is kept forever (`--keep-days 0`) until the site reaches 900 MB (`--max-mb 900`, about 4 years). After that, the oldest charts are dropped one at a time to make room.
