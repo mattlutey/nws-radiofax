@@ -139,8 +139,8 @@ function windowMs(){
 function analysisItem(a,latest){
   const v=parse(a.valid);
   return {kind:'analysis',t:'Surface analysis',vt:a.cycle,file:a.file,thumb:a.thumb,w:a.w||2639,h:a.h||1728,
-    badge:'',
-    sub:`${fmtDate(v)} · ${hst(v)} HST · issued ${ago(parse(a.issued))}`,short:fmtDate(v)+(latest?' · latest':''),dl:`pacific-surface-${a.file.split('/').pop()}`};
+    badge:a.note||'',
+    sub:[a.note,`${fmtDate(v)} · ${hst(v)} HST · issued ${ago(parse(a.issued))}`].filter(Boolean).join(' · '),short:fmtDate(v)+(latest?' · latest':''),dl:`pacific-surface-${a.file.split('/').pop()}`};
 }
 function singleItem(c){
   return {kind:'single',t:c.title,vt:c.vt,file:c.file,thumb:c.thumb,w:c.w,h:c.h,
