@@ -15,8 +15,10 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import shutil
 import sys
+import time
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
@@ -67,6 +69,13 @@ SINGLES = {
 }
 
 THUMB_H = 140
+
+# NCEI's permanent archive of NWS radiofax charts, one folder per UTC day:
+#   .../access/YYYY/MM/DD/PYBA01_YYYYMMDDHH.gif   (HH = hour issued)
+# Used only by --backfill-from. NCEI does not archive PYBA07 (18Z East), so
+# backfilled 18Z charts are West-only. NCEI posts each month a few days after it ends.
+NCEI = os.environ.get("NCEI_BASE", "https://www.ncei.noaa.gov/data/ncep-charts/access/")
+CYCLE_OF = {cid: (hour, side) for hour, pair in ANALYSES.items() for cid, side in zip(pair, ("W", "E"))}
 
 
 def log(*a):
@@ -157,6 +166,89 @@ def restore_files(session, site_url, out: Path, paths: list[str]) -> set[str]:
     return missing
 
 
+def _ncei_get(session: requests.Session, url: str, tries: int = 3) -> requests.Response | None:
+    for i in range(tries):
+        try:
+            r = session.get(url, timeout=60)
+            if r.status_code == 404:
+                return None
+            r.raise_for_status()
+            return r
+        except requests.RequestException as e:
+            log(f"NCEI {url}: {e} (try {i + 1}/{tries})")
+            time.sleep(5 * (i + 1))
+    return None
+
+
+def backfill_ncei(session: requests.Session, out: Path, keep: dict, start: dt.date, end: dt.date) -> int:
+    """Add past analyses from NCEI's archive for cycles not already in `keep`.
+
+    A pair is stitched when both halves exist. 18Z is stitched West-only when only
+    PYBA08 exists (NCEI never has PYBA07). Other incomplete cycles are skipped.
+    """
+    # 1. List each day's folder; for each (cycle, side) keep the latest issued file
+    #    (NOAA sometimes re-sends a corrected chart).
+    found: dict[dt.datetime, dict[str, tuple[dt.datetime, str]]] = {}
+    day = start
+    while day <= end:
+        url = f"{NCEI}{day:%Y/%m/%d}/"
+        r = _ncei_get(session, url)
+        if r is not None:
+            for name in sorted(set(re.findall(r'href="(PYBA0[1-8])_(\d{10})\.gif"', r.text))):
+                cid, ts = name
+                if cid not in CYCLE_OF:
+                    continue
+                hour, side = CYCLE_OF[cid]
+                issued = dt.datetime.strptime(ts, "%Y%m%d%H").replace(tzinfo=dt.timezone.utc)
+                v = valid_time(hour, issued)
+                cur = found.setdefault(v, {}).get(side)
+                if cur is None or issued > cur[0]:
+                    found[v][side] = (issued, f"{url}{cid}_{ts}.gif")
+        day += dt.timedelta(days=1)
+
+    # 2. Stitch what's missing from the archive.
+    added = 0
+    first = dt.datetime.combine(start, dt.time(), dt.timezone.utc)
+    for v in sorted(found):
+        key = iso(v)
+        if key in keep or v < first:
+            continue
+        halves = found[v]
+        if "W" not in halves or ("E" not in halves and v.hour != 18):
+            log(f"Backfill {key}: only {''.join(halves)} archived; skipping")
+            continue
+        try:
+            imgs = {}
+            for side, (_, url) in halves.items():
+                r = _ncei_get(session, url)
+                if r is None:
+                    raise OSError(f"missing {url}")
+                imgs[side] = Image.open(io.BytesIO(r.content)).convert("L")
+            if "E" in imgs:
+                img = stitch(imgs["W"], imgs["E"])
+            else:
+                blank = Image.new("L", imgs["W"].size, 255)
+                img = stitch(imgs["W"], blank)
+        except OSError as e:
+            log(f"Backfill {key}: {e}; skipping")
+            continue
+        stamp = v.strftime("%Y%m%d_%HZ")
+        f, t = f"charts/analysis/{stamp}.png", f"charts/analysis/thumbs/{stamp}.png"
+        save_png(img, out / f, out / t)
+        hour = v.hour
+        entry = {"valid": key, "cycle": f"{hour:02d}Z", "issued": iso(max(i for i, _ in halves.values())),
+                 "file": f, "thumb": t, "sources": [c for c in ANALYSES[hour] if CYCLE_OF[c][1] in imgs],
+                 "w": img.width, "h": img.height, "archive": "NCEI"}
+        if "E" not in imgs:
+            entry["note"] = "West only"
+        keep[key] = entry
+        added += 1
+        if added % 50 == 0:
+            log(f"Backfill: {added} charts so far")
+    log(f"Backfill: added {added} analyses from NCEI ({start} to {end})")
+    return added
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--site-url", help="Live site URL to restore previous state from")
@@ -165,6 +257,8 @@ def main():
     ap.add_argument("--keep-days", type=int, default=0, help="Archive age limit in days (0 = keep forever)")
     ap.add_argument("--max-mb", type=float, default=900, help="Size cap for the published site; oldest analyses are dropped past it")
     ap.add_argument("--force", action="store_true", help="Rebuild site even if no chart changed")
+    ap.add_argument("--backfill-from", help="YYYY-MM-DD: also add past analyses from NCEI's archive from this date on")
+    ap.add_argument("--backfill-to", help="YYYY-MM-DD: last day to backfill (default: yesterday, UTC)")
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -182,7 +276,7 @@ def main():
     changed_ids = {cid for cid, lm in lms.items() if lm and lm != prev_lm.get(cid)}
     log(f"Changed at NOAA: {sorted(changed_ids) or 'none'}")
 
-    if not changed_ids and not args.force:
+    if not changed_ids and not args.force and not args.backfill_from:
         log("Nothing new.")
         _gh_output(False)
         return
@@ -258,6 +352,12 @@ def main():
                             "w": img.width, "h": img.height}
             new_lm[cid] = lms[cid]
             produced += 1
+
+    # 3b. One-off backfill of older analyses from NCEI.
+    if args.backfill_from:
+        start = dt.date.fromisoformat(args.backfill_from)
+        end = dt.date.fromisoformat(args.backfill_to) if args.backfill_to else (now - dt.timedelta(days=1)).date()
+        produced += backfill_ncei(s, out, keep, start, end)
 
     if not produced and not args.force:
         log("Nothing complete yet; not publishing.")
