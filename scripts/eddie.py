@@ -13,8 +13,8 @@ Chart eras in NCEI's archive (measured 2026-12-08):
   wide   2000-2001  only the combined full-Pacific chart (pacsfc ...3084/3091,
                     1728x2691). Jan 2001 exists only as raw 6-bit fax (see
                     sixbit.py): decode, rotate clockwise. Own frame (2691x1728).
-  hand   1997-1999  hand-drawn PAC SURFACE ANALYSIS, stored upright (1728x2691).
-                    Own frame.
+  hand   1997-1999  hand-drawn PAC SURFACE ANALYSIS (1728x2691): rotated
+                    counter-clockwise for display (2691x1728). Own frame.
   For wide/hand only 00Z and 12Z share one frame (06Z/18Z use a smaller area),
   so those eras are twice daily.
 
@@ -52,6 +52,8 @@ EVENTS = [
 ]
 FRAME = {"pyba": "standard", "halves": "standard", "wide": "full-pacific", "hand": "hand-drawn"}
 DAYS_BEFORE = 4
+# Bump an era's number to rebuild its frames on the next --eddie run.
+ERA_REV = {"hand": 2}
 
 
 def log(*a):
@@ -187,7 +189,7 @@ def load_hand(f: Fetch, event: dict):
     def get(v):
         folders = [f"{HIST}archives/{v:%Y%m}/{v:%Y%m%d}/", f"{HIST}hires/{v:%Y%m}/{v:%Y%m%d}/"]
         im, src = _combined(f, v, folders)
-        return (im, None, [src]) if im is not None else None
+        return (ccw(im), None, [src]) if im is not None else None
     return get
 
 
@@ -211,7 +213,8 @@ def build(session: requests.Session, out: Path, prev: dict | None = None) -> dic
             stamp = v.strftime("%Y%m%d_%HZ")
             fp, tp = f"eddie/{ev['id']}/{stamp}.png", f"eddie/{ev['id']}/thumbs/{stamp}.png"
             old = prev_frames.get(ev["id"], {}).get(iso(v))
-            if old and (out / fp).exists() and (out / tp).exists():
+            rev = ERA_REV.get(ev["era"], 1)
+            if old and old.get("rev", 1) == rev and (out / fp).exists() and (out / tp).exists():
                 frames.append(old)
                 continue
             try:
@@ -220,7 +223,10 @@ def build(session: requests.Session, out: Path, prev: dict | None = None) -> dic
                 log(f"  {ev['id']} {iso(v)}: {e}")
                 res = None
             if res is None:
-                missing.append(iso(v))
+                if old and (out / fp).exists() and (out / tp).exists():
+                    frames.append(old)          # couldn't rebuild; keep the published frame
+                else:
+                    missing.append(iso(v))
                 continue
             img, issued, srcs = res
             (out / fp).parent.mkdir(parents=True, exist_ok=True)
@@ -230,7 +236,7 @@ def build(session: requests.Session, out: Path, prev: dict | None = None) -> dic
             t.thumbnail((10_000, THUMB_H), Image.LANCZOS)
             t.save(out / tp, optimize=True)
             frames.append({"valid": iso(v), "cycle": f"{v:%H}Z", "file": fp, "thumb": tp,
-                           "w": img.width, "h": img.height,
+                           "w": img.width, "h": img.height, "rev": rev,
                            "issued": iso(issued) if issued else None,
                            "sources": [s.replace(NCEI, "") for s in srcs]})
         d = dt.date.fromisoformat(ev["date"])
