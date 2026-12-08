@@ -254,8 +254,8 @@ async function init(){
 setInterval(async()=>{try{const n=await fetchManifest();if(n.updated!==M?.updated){const cur=items[idx]?.file;M=n;$('updated').textContent=`Updated ${ago(parse(M.updated))}`;if(!playing&&setKey!=='eddie'){items=SETS[setKey].build();const k=items.findIndex(x=>x.file===cur);renderStrip();show(k<0?0:k,true);}}}catch(e){}},5*60e3);
 
 // events
-$('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.k==='eddie')openEddie(null,true);else{setKey=b.dataset.k;load();}});
-$('events').addEventListener('click',e=>{const b=e.target.closest('button');if(b)openEddie(b.dataset.e,true);});
+$('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.k==='eddie')openEddie(null,false);else{setKey=b.dataset.k;load();}});
+$('events').addEventListener('click',e=>{const b=e.target.closest('button');if(b)openEddie(b.dataset.e,false);});
 strip.addEventListener('click',e=>{const b=e.target.closest('button');if(b){stopLoop();show(+b.dataset.i);}});
 $('range').addEventListener('input',e=>{stopLoop();show(+e.target.value,true)});
 $('period').addEventListener('change',e=>{const v=e.target.value;period=v==='custom'?'custom':+v;load();});
