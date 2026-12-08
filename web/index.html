@@ -68,6 +68,9 @@ main{flex:1;display:flex;flex-direction:column;min-height:0}
 .scrub select{font:inherit;font-size:13px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;height:32px;padding:0 8px}
 .strip b{display:block;font-size:13px;font-weight:600;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .strip small{color:var(--mute);font-size:12px;white-space:nowrap}
+.evbar{display:none;align-items:center;gap:10px;padding:2px 16px 4px;flex-wrap:wrap}.evbar.on{display:flex}
+.evbar .tabs button{white-space:nowrap}
+.evmeta{color:var(--mute);font-size:13px}.evmeta b{color:var(--ink);font-weight:600}
 .help{color:var(--mute);font-size:12px;padding:0 16px 10px;display:flex;gap:12px;flex-wrap:wrap}
 .help a{color:var(--mute)}
 @media(max-width:700px){.utc,.help,.tools .hide-sm{display:none}h1{font-size:16px}.tabs button{padding:6px 10px}.stage{margin:0 8px}.nav{width:36px}.strip button{width:120px}}
@@ -89,6 +92,7 @@ main{flex:1;display:flex;flex-direction:column;min-height:0}
 </header>
 <main>
   <div class="info"><h2 id="title">Loading…</h2><span class="badge" id="badge"></span><span class="sub" id="sub"></span></div>
+  <div class="evbar" id="evbar"><div class="tabs" role="tablist" aria-label="Eddie Aikau events" id="events"></div><span class="evmeta" id="evmeta"></span></div>
   <div class="scrub" id="scrub">
     <select id="period" aria-label="Date range"><option value="3">Last 3 days</option><option value="7">Last week</option><option value="14">Last 2 weeks</option><option value="30">Last month</option><option value="91">Last 3 months</option><option value="182">Last 6 months</option><option value="custom">Custom dates…</option></select>
     <span class="custom" id="custom"><input type="date" id="from" aria-label="From date"><span class="sub">to</span><input type="date" id="to" aria-label="To date"><span class="sub">UTC</span></span>
@@ -118,12 +122,12 @@ const fmtDate=d=>`${DAYS[d.getUTCDay()]} ${MONS[d.getUTCMonth()]} ${d.getUTCDate
 const hst=d=>d.toLocaleString('en-US',{timeZone:'Pacific/Honolulu',weekday:'short',hour:'numeric',minute:'2-digit'});
 const ago=d=>{const m=Math.max(0,Math.round((Date.now()-d)/6e4));return m<2?'just now':m<60?`${m} min ago`:m<1440?`${Math.round(m/60)} hr ago`:`${Math.round(m/1440)} days ago`};
 
-let M=null,setKey='surface',items=[],idx=0,view={s:1,x:0,y:0},night=false,playing=false,seamOn=false,period=7,rng={from:'',to:''},speed=4;
+let M=null,E=null,eddieId='',setKey='surface',items=[],idx=0,view={s:1,x:0,y:0},night=false,playing=false,seamOn=false,period=7,rng={from:'',to:''},speed=4;
 const PRESETS=[3,7,14,30,91,182],MAXDAYS=183,DAY=864e5;let clamped=false;
 try{const p=JSON.parse(localStorage.getItem('psc')||'{}');if(p.set)setKey=p.set;night=!!p.night;
   if(p.period==='custom')period='custom';else if(p.period!=null){const n=+p.period;period=PRESETS.includes(n)?n:(n===0||n>91?182:n===90?91:7);}
-  if(p.rng)rng=p.rng;if([1,2,4,8,12].includes(+p.speed))speed=+p.speed;}catch(e){}
-const save=()=>{try{localStorage.setItem('psc',JSON.stringify({set:setKey,night,period,rng,speed}))}catch(e){}};
+  if(p.rng)rng=p.rng;if(p.eddie)eddieId=String(p.eddie);if([1,2,4,8,12].includes(+p.speed))speed=+p.speed;}catch(e){}
+const save=()=>{try{localStorage.setItem('psc',JSON.stringify({set:setKey,night,period,rng,speed,eddie:eddieId}))}catch(e){}};
 const ymd=t=>new Date(t).toISOString().slice(0,10);
 // Archive window [start,end] in ms. Custom ranges are whole UTC days, capped at 6 months.
 function windowMs(){
@@ -147,35 +151,64 @@ function singleItem(c){
     badge:c.lead?`+${c.lead} hr`:'Analysis',sub:[c.note,`issued ${ago(parse(c.issued))}`].filter(Boolean).join(' · '),
     short:c.lead?`+${c.lead} hr`:'analysis',dl:`${c.id}.png`};
 }
+// ---- Eddie Aikau: storm charts from 4 days before each contest through contest day (data/eddie.json).
+const EDITION={1999:4,2001:5,2002:6,2004:7,2009:8,2016:9,2023:10,2024:11};   // running of the event
+const ord=n=>{const t=['th','st','nd','rd'],v=n%100;return n+(t[(v-20)%10]||t[v]||t[0]);};
+const hstDay=d=>d.toLocaleDateString('en-CA',{timeZone:'Pacific/Honolulu'});          // YYYY-MM-DD in Hawaii
+const longDate=iso=>new Date(iso+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',weekday:'long',month:'long',day:'numeric',year:'numeric'});
+const shortDate=iso=>new Date(iso+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});
+const hstLong=d=>d.toLocaleString('en-US',{timeZone:'Pacific/Honolulu',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const hstShort=d=>d.toLocaleString('en-US',{timeZone:'Pacific/Honolulu',month:'short',day:'numeric',hour:'numeric'});
+const FRAMENOTE={'full-pacific':'Full-Pacific chart (decoded from 2001 raw fax) · twice daily','hand-drawn':'Hand-drawn analysis · twice daily'};
+function curEvent(){if(!E?.events?.length)return null;return E.events.find(e=>e.id===eddieId)||E.events[E.events.length-1];}
+function eddieItem(ev,f){
+  const v=parse(f.valid),n=Math.round((Date.parse(ev.date)-Date.parse(hstDay(v)))/DAY);
+  const day=n===0?'Contest day':n===1?'1 day before':`${n} days before`;
+  return {kind:'eddie',frame:ev.frame,t:'Surface analysis',vt:f.cycle,file:f.file,thumb:f.thumb,w:f.w,h:f.h,badge:'',cap:`${f.cycle} · ${hstShort(v)}`,
+    sub:`${day} · ${hstLong(v)} HST · ${MONS[v.getUTCMonth()]} ${v.getUTCDate()}, ${f.cycle} UTC`,short:`${day} · ${hstShort(v)}`,
+    dl:`eddie-${ev.id}-${f.file.split('/').pop()}`,title:`${ord(EDITION[ev.id]||0)} Eddie Aikau · ${shortDate(ev.date)}`};
+}
 const SETS={
   surface:{name:'Surface',build:()=>[...M.analyses.slice(0,4).map((a,i)=>analysisItem(a,i===0)),...(M.sets.surface||[]).map(singleItem)]},
   // Newest first (left), like the Surface tab; playback runs oldest → newest.
   archive:{name:'Archive',build:()=>{const [f,t]=windowMs();return M.analyses.filter(a=>{const v=parse(a.valid);return v>=f&&v<=t}).map((a,i)=>analysisItem(a,i===0&&a===M.analyses[0]));}},
   waves:{name:'Waves',build:()=>(M.sets.waves||[]).map(singleItem)},
   upper:{name:'500 mb',build:()=>(M.sets.upper||[]).map(singleItem)},
+  eddie:{name:'Eddie Aikau',build:()=>{const ev=curEvent();return ev?ev.frames.map(f=>eddieItem(ev,f)):[]}},
 };
+async function loadEddie(){if(E)return E;const r=await fetch('data/eddie.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error(r.status);E=await r.json();return E;}
+function renderEvents(){
+  const on=setKey==='eddie'&&!!E;$('evbar').classList.toggle('on',on);if(!on)return;
+  const ev=curEvent();
+  $('events').innerHTML=E.events.map(e=>`<button role="tab" aria-selected="${e===ev}" data-e="${esc(e.id)}">${esc(shortDate(e.date))}</button>`).join('');
+  if(!ev){$('evmeta').textContent='';return;}
+  const miss=ev.missing?.length?` · <span class="note">${ev.missing.length} chart${ev.missing.length>1?'s':''} missing from NOAA’s archive</span>`:'';
+  $('evmeta').innerHTML=`<b>${esc(ord(EDITION[ev.id]||0))} running</b> · Ran ${esc(longDate(ev.date))} at Waimea Bay · Winner <b>${esc(ev.winner)}</b>`+
+    (FRAMENOTE[ev.frame]?` · ${esc(FRAMENOTE[ev.frame])}`:'')+miss;
+}
 
 function renderTabs(){$('tabs').innerHTML=Object.entries(SETS).map(([k,s])=>`<button role="tab" aria-selected="${k===setKey}" data-k="${k}">${s.name}</button>`).join('');}
 function renderStrip(){
-  strip.innerHTML=items.map((it,i)=>`<button data-i="${i}" aria-current="${i===idx}"><div class="thumb"><img loading="lazy" alt="" src="${esc(it.thumb)}"></div><b>${esc(it.t)} ${esc(it.vt)}</b><small>${esc(it.short)}</small></button>`).join('');
-  const isArch=setKey==='archive';
-  $('scrub').classList.toggle('on',isArch);$('period').value=String(period);$('speed').value=String(speed);
-  $('custom').classList.toggle('on',period==='custom');
-  $('note').textContent=period==='custom'&&clamped?'Range limited to 6 months':'';
+  strip.innerHTML=items.map((it,i)=>`<button data-i="${i}" aria-current="${i===idx}"><div class="thumb"><img loading="lazy" alt="" src="${esc(it.thumb)}"></div><b>${esc(it.cap||`${it.t} ${it.vt}`)}</b><small>${esc(it.cap?it.short.split(' · ')[0]:it.short)}</small></button>`).join('');
+  const isArch=setKey==='archive',isEd=setKey==='eddie',loopy=isArch||isEd;
+  $('scrub').classList.toggle('on',loopy);$('period').style.display=isEd?'none':'';
+  $('range').setAttribute('aria-label',isEd?'Storm position (oldest on the left)':'Archive position (newest on the left)');$('period').value=String(period);$('speed').value=String(speed);
+  $('custom').classList.toggle('on',isArch&&period==='custom');
+  $('note').textContent=isArch&&period==='custom'&&clamped?'Range limited to 6 months':'';
   if(M.analyses.length){$('from').min=$('to').min=M.analyses[M.analyses.length-1].valid.slice(0,10);$('from').max=$('to').max=ymd(Date.now());}
   $('from').value=rng.from;$('to').value=rng.to;
   $('range').style.visibility=items.length>1?'visible':'hidden';
-  if(isArch&&items.length){$('range').max=items.length-1;$('scrubFrom').textContent=items[0].short.split(' · ')[0];$('scrubTo').textContent=items[items.length-1].short.split(' · ')[0];}
-  if(isArch&&!items.length){$('scrubFrom').textContent=$('scrubTo').textContent='';$('frame').textContent='';}
+  if(loopy&&items.length){$('range').max=items.length-1;const lab=it=>isEd?it.short.split(' · ')[1]:it.short.split(' · ')[0];$('scrubFrom').textContent=lab(items[0]);$('scrubTo').textContent=lab(items[items.length-1]);}
+  if(loopy&&!items.length){$('scrubFrom').textContent=$('scrubTo').textContent='';$('frame').textContent='';}
 }
 
 function show(i,keepView){
-  if(!items.length){img.removeAttribute('src');$('badge').textContent='';$('sub').textContent='';if(setKey==='archive'){$('title').textContent='No charts in this period';status.textContent='Pick a longer period above.';}else{$('title').textContent='No charts yet';status.textContent='The first update hasn’t run yet. Check back in a few minutes.';}return;}
+  if(!items.length){img.removeAttribute('src');$('badge').textContent='';$('sub').textContent='';if(setKey==='eddie'){$('title').textContent='Eddie Aikau';status.textContent=E?'No charts for this event yet.':'Couldn’t load the Eddie Aikau charts.';}else if(setKey==='archive'){$('title').textContent='No charts in this period';status.textContent='Pick a longer period above.';}else{$('title').textContent='No charts yet';status.textContent='The first update hasn’t run yet. Check back in a few minutes.';}return;}
   idx=(i+items.length)%items.length;const it=items[idx];
-  $('title').textContent=`${it.t} · ${it.vt}`;$('badge').textContent=it.badge;$('sub').textContent=it.sub;
+  $('title').textContent=it.kind==='eddie'?it.title:`${it.t} · ${it.vt}`;$('badge').textContent=it.badge;$('sub').textContent=it.sub;
   $('dl').href=it.file;$('dl').setAttribute('download',it.dl);
   sheet.style.width=it.w+'px';sheet.style.height=it.h+'px';
-  const sl=$('seamline');sl.style.display=it.kind==='analysis'&&seamOn?'block':'none';sl.style.left=(M.stitch.offset_x/it.w*100)+'%';
+  const sl=$('seamline');sl.style.display=(it.kind==='analysis'||it.frame==='standard')&&seamOn?'block':'none';sl.style.left=(M.stitch.offset_x/it.w*100)+'%';
   if(!keepView)status.textContent='Loading chart…';
   img.onload=()=>{status.textContent='';if(it.kind==='single'&&img.naturalWidth&&(it.w!==img.naturalWidth)){it.w=img.naturalWidth;it.h=img.naturalHeight;sheet.style.width=it.w+'px';sheet.style.height=it.h+'px';if(!keepView)fit();}};
   img.onerror=()=>{status.textContent='Couldn’t load this chart.'};
@@ -184,7 +217,7 @@ function show(i,keepView){
   strip.querySelectorAll('button').forEach((b,j)=>b.setAttribute('aria-current',j===idx));
   strip.children[idx]?.scrollIntoView({block:'nearest',inline:'nearest',behavior:keepView?'auto':'smooth'});
   $('range').value=idx;
-  $('frame').textContent=setKey==='archive'?`Frame ${items.length-idx} of ${items.length}`:'';
+  $('frame').textContent=setKey==='archive'?`Frame ${items.length-idx} of ${items.length}`:setKey==='eddie'?`${it.vt} · Frame ${idx+1} of ${items.length}`:'';
   // preload neighbours for smooth stepping
   if(!playing)[idx+1,idx-1].forEach(j=>{const n=items[(j+items.length)%items.length];if(n)pre(n.file);});
 }
@@ -198,7 +231,14 @@ function load(keepIdx){
   if(!SETS[setKey])setKey='surface';
   stopLoop();items=SETS[setKey].build();
   idx=keepIdx!=null?Math.min(keepIdx,items.length-1):0;
-  renderTabs();renderStrip();show(idx);save();
+  renderTabs();renderEvents();renderStrip();show(idx);save();
+}
+async function openEddie(id,autoplay){
+  setKey='eddie';if(id)eddieId=id;
+  if(!E){renderTabs();$('title').textContent='Eddie Aikau';status.textContent='Loading…';
+    try{await loadEddie();}catch(e){items=[];renderTabs();renderEvents();renderStrip();show(0);return;}}
+  if(!E.events.some(e=>e.id===eddieId))eddieId=curEvent()?.id||'';
+  load();if(autoplay)play();
 }
 
 async function fetchManifest(){
@@ -207,13 +247,15 @@ async function fetchManifest(){
 }
 async function init(){
   try{M=await fetchManifest();}catch(e){$('title').textContent='No charts yet';status.textContent='The first update hasn’t run yet. Check back in a few minutes.';return;}
-  $('updated').textContent=`Updated ${ago(parse(M.updated))}`;load();
+  $('updated').textContent=`Updated ${ago(parse(M.updated))}`;
+  if(setKey==='eddie')openEddie(eddieId,false);else load();
 }
 // Pick up new charts while the page is open.
-setInterval(async()=>{try{const n=await fetchManifest();if(n.updated!==M?.updated){const cur=items[idx]?.file;M=n;$('updated').textContent=`Updated ${ago(parse(M.updated))}`;if(!playing){items=SETS[setKey].build();const k=items.findIndex(x=>x.file===cur);renderStrip();show(k<0?0:k,true);}}}catch(e){}},5*60e3);
+setInterval(async()=>{try{const n=await fetchManifest();if(n.updated!==M?.updated){const cur=items[idx]?.file;M=n;$('updated').textContent=`Updated ${ago(parse(M.updated))}`;if(!playing&&setKey!=='eddie'){items=SETS[setKey].build();const k=items.findIndex(x=>x.file===cur);renderStrip();show(k<0?0:k,true);}}}catch(e){}},5*60e3);
 
 // events
-$('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b){setKey=b.dataset.k;load();}});
+$('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.k==='eddie')openEddie(null,true);else{setKey=b.dataset.k;load();}});
+$('events').addEventListener('click',e=>{const b=e.target.closest('button');if(b)openEddie(b.dataset.e,true);});
 strip.addEventListener('click',e=>{const b=e.target.closest('button');if(b){stopLoop();show(+b.dataset.i);}});
 $('range').addEventListener('input',e=>{stopLoop();show(+e.target.value,true)});
 $('period').addEventListener('change',e=>{const v=e.target.value;period=v==='custom'?'custom':+v;load();});
@@ -243,10 +285,10 @@ function stopLoop(){if(playing){playTok++;setPlayUI(false);}}
 async function play(){
   if(playing)return stopLoop();
   // Oldest → newest. Surface tab loops its 4 analyses; Archive loops the chosen range.
-  const seq=setKey==='surface'?items.map((it,i)=>it.kind==='analysis'?i:-1).filter(i=>i>=0).reverse():items.map((_,i)=>i).reverse();
+  const seq=setKey==='surface'?items.map((it,i)=>it.kind==='analysis'?i:-1).filter(i=>i>=0).reverse():setKey==='eddie'?items.map((_,i)=>i):items.map((_,i)=>i).reverse();
   if(seq.length<2)return;
   const tok=++playTok;setPlayUI(true);
-  let k=setKey==='archive'&&idx!==0?Math.max(0,seq.indexOf(idx)):0;   // resume from the frame on screen
+  let k=setKey==='archive'&&idx!==0?Math.max(0,seq.indexOf(idx)):setKey==='eddie'&&idx<items.length-1?Math.max(0,seq.indexOf(idx)):0;   // resume from the frame on screen
   while(tok===playTok){
     const i=seq[k];
     const slow=setTimeout(()=>{if(tok===playTok)$('buf').style.display='block'},300);
@@ -254,8 +296,8 @@ async function play(){
     if(tok!==playTok)break;
     show(i,true);const shown=performance.now();
     for(let a=1;a<=8;a++)pre(items[seq[(k+a)%seq.length]].file);
-    const delay=setKey==='archive'?1000/speed:1200;
-    const hold=k===seq.length-1?Math.max(delay,1500):delay;          // pause briefly on the newest chart
+    const delay=setKey==='surface'?1200:1000/speed;
+    const hold=k===seq.length-1?Math.max(delay,setKey==='eddie'?2500:1500):delay;   // pause on the newest chart / contest day
     await sleep(Math.max(0,hold-(performance.now()-shown)));
     k=(k+1)%seq.length;
   }
