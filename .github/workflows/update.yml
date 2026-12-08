@@ -12,6 +12,11 @@ on:
         description: "Optional: add past analyses from NCEI's archive starting this date (YYYY-MM-DD)"
         required: false
         default: ""
+      eddie:
+        description: "Build the Eddie Aikau storm-period charts (only missing ones are fetched)"
+        type: boolean
+        required: false
+        default: false
   push:
     branches: [main]
 
@@ -51,6 +56,7 @@ jobs:
         id: update
         env:
           BACKFILL_FROM: ${{ inputs.backfill_from }}
+          EDDIE: ${{ inputs.eddie }}
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           REPO="${{ github.event.repository.name }}"
@@ -61,7 +67,9 @@ jobs:
           # only if the site nears GitHub Pages' 1 GB limit.
           BACKFILL=""
           if [ -n "$BACKFILL_FROM" ]; then BACKFILL="--backfill-from $BACKFILL_FROM"; fi
-          python scripts/update.py --site-url "$SITE" --out _site --web web --keep-days 0 --max-mb 900 $FORCE $BACKFILL
+          EDDIE_FLAG=""
+          if [ "$EDDIE" = "true" ]; then EDDIE_FLAG="--eddie"; fi
+          python scripts/update.py --site-url "$SITE" --out _site --web web --keep-days 0 --max-mb 900 $FORCE $BACKFILL $EDDIE_FLAG
 
       - if: steps.update.outputs.changed == 'true'
         uses: actions/configure-pages@v6
