@@ -15,6 +15,10 @@ NOAA only serves the latest charts, but NCEI keeps a permanent archive (`ncei.no
 - NCEI never archives PYBA07 (18Z East), so backfilled 18Z charts show only the West half and are labelled "West only".
 - Cycles where NCEI is missing the West half (or the East half for 00/06/12Z) are skipped.
 
+## Eddie Aikau storm sets
+`scripts/eddie.py` builds every surface analysis from 4 days before each past Eddie Aikau contest through contest day, from NCEI's archive, into `eddie/<year>/` with `data/eddie.json`. Run it from Actions → Update charts → Run workflow with **eddie** ticked; only missing frames are fetched, and regular updates keep them.
+- 2002–2024 frames match the live site's 2639×1728 layout. 2001 (full-Pacific chart, decoded from raw 6-bit fax by `scripts/sixbit.py`) and 1999 (hand-drawn) use their own layouts, twice daily.
+
 ## Storage
 - Each combined chart plus its thumbnail is about 140 KB. At 4 a day, that's roughly 200 MB a year.
 - GitHub Pages sites must stay under 1 GB. The archive is kept forever (`--keep-days 0`) until the site reaches 900 MB (`--max-mb 900`, about 4 years). After that, the oldest charts are dropped one at a time to make room.
