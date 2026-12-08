@@ -54,6 +54,9 @@ FRAME = {"pyba": "standard", "halves": "standard", "wide": "full-pacific", "hand
 DAYS_BEFORE = 4
 # Bump an era's number to rebuild its frames on the next --eddie run.
 ERA_REV = {"hand": 2}
+# NCEI folders whose charts are from another date (checked against each chart's own
+# VALID/ISSUED block). 2023/01/20 holds byte-identical copies of the 26 Jan 2023 charts.
+MISFILED = ("2023/01/20/",)
 
 
 def log(*a):
@@ -119,6 +122,8 @@ def load_pyba(f: Fetch, event: dict):
     for k in range(DAYS_BEFORE + 1, -2, -1):
         day = d - dt.timedelta(days=k)
         url = f"{NCEI}{day:%Y/%m/%d}/"
+        if any(url.endswith(b) for b in MISFILED):
+            continue
         for n in f.ls(url):
             m = re.fullmatch(r"(PYBA0[1-8])_(\d{10})\.gif", n)
             if not m:
@@ -213,6 +218,8 @@ def build(session: requests.Session, out: Path, prev: dict | None = None) -> dic
             stamp = v.strftime("%Y%m%d_%HZ")
             fp, tp = f"eddie/{ev['id']}/{stamp}.png", f"eddie/{ev['id']}/thumbs/{stamp}.png"
             old = prev_frames.get(ev["id"], {}).get(iso(v))
+            if old and any(b in src for src in old.get("sources", []) for b in MISFILED):
+                old = None                      # drop frames built from a misfiled folder
             rev = ERA_REV.get(ev["era"], 1)
             if old and old.get("rev", 1) == rev and (out / fp).exists() and (out / tp).exists():
                 frames.append(old)
