@@ -258,7 +258,7 @@ def main():
     ap.add_argument("--max-mb", type=float, default=900, help="Size cap for the published site; oldest analyses are dropped past it")
     ap.add_argument("--force", action="store_true", help="Rebuild site even if no chart changed")
     ap.add_argument("--backfill-from", help="YYYY-MM-DD: also add past analyses from NCEI's archive from this date on")
-    ap.add_argument("--eddie", action="store_true", help="Build any missing Eddie Aikau storm-period charts (see eddie.py)")
+    ap.add_argument("--eddie", action="store_true", help="Build any missing Eddie Aikau and Big Storms charts (see eddie.py, storms.py)")
     ap.add_argument("--backfill-to", help="YYYY-MM-DD: last day to backfill (default: yesterday, UTC)")
     args = ap.parse_args()
 
@@ -305,17 +305,20 @@ def main():
         keep = {v: a for v, a in keep.items() if a["file"] not in missing}
         prev_singles = {k: it for k, it in prev_singles.items() if it["file"] not in missing}
 
-    # Eddie Aikau storm sets live under eddie/ (outside charts/, so step 6 leaves them alone).
-    eddie_prev = None
-    if args.site_url:
-        try:
-            r = s.get(f"{args.site_url.rstrip('/')}/data/eddie.json", timeout=30)
-            if r.status_code == 200:
-                eddie_prev = r.json()
-        except (requests.RequestException, ValueError):
-            pass
-    elif (out / "data" / "eddie.json").exists():
-        eddie_prev = json.loads((out / "data" / "eddie.json").read_text())
+    # Event chart sets (Eddie Aikau -> eddie/, Big Storms -> storms/) live outside charts/,
+    # so step 6 leaves them alone.
+    EVENT_SETS = (("eddie", "eddie.json"), ("storms", "storms.json"))
+    events_prev = {}
+    for mod, fname in EVENT_SETS:
+        if args.site_url:
+            try:
+                r = s.get(f"{args.site_url.rstrip('/')}/data/{fname}", timeout=30)
+                if r.status_code == 200:
+                    events_prev[mod] = r.json()
+            except (requests.RequestException, ValueError):
+                pass
+        elif (out / "data" / fname).exists():
+            events_prev[mod] = json.loads((out / "data" / fname).read_text())
 
     new_lm = dict(prev_lm)
     produced = 0
@@ -372,19 +375,23 @@ def main():
         end = dt.date.fromisoformat(args.backfill_to) if args.backfill_to else (now - dt.timedelta(days=1)).date()
         produced += backfill_ncei(s, out, keep, start, end)
 
-    # 3c. Eddie sets: restore what's published; build missing frames when asked.
-    if eddie_prev or args.eddie:
-        import eddie
-        if eddie_prev:
-            gone = restore_files(s, args.site_url, out, eddie.referenced(eddie_prev))
+    # 3c. Event sets: restore what's published; build missing frames when asked (--eddie builds both).
+    import importlib
+    for mod, fname in EVENT_SETS:
+        prev = events_prev.get(mod)
+        if not (prev or args.eddie):
+            continue
+        m = importlib.import_module(mod)
+        if prev:
+            gone = restore_files(s, args.site_url, out, m.referenced(prev))
             if gone:
-                log(f"Eddie: {len(gone)} files could not be restored")
+                log(f"{mod}: {len(gone)} files could not be restored")
         if args.eddie:
-            eddie_prev = eddie.build(s, out, eddie_prev)
+            m.build(s, out, prev)
             produced += 1
         else:
             (out / "data").mkdir(parents=True, exist_ok=True)
-            (out / "data" / "eddie.json").write_text(json.dumps(eddie_prev, indent=1))
+            (out / "data" / fname).write_text(json.dumps(prev, indent=1))
 
     if not produced and not args.force:
         log("Nothing complete yet; not publishing.")
