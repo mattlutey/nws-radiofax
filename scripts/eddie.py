@@ -103,7 +103,18 @@ def stitch(w: Image.Image, e: Image.Image, w_pos=(0, 0), e_pos=(OFFSET_X, 0)) ->
     return c
 
 
+def _t(s: str) -> dt.datetime:
+    return dt.datetime.strptime(s, "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc)
+
+
 def cycles(event: dict, hours=(0, 6, 12, 18)):
+    if "start" in event:                                   # explicit window (Big Storms)
+        v, end = _t(event["start"]), _t(event["end"])
+        while v <= end:
+            if v.hour in hours:
+                yield v
+            v += dt.timedelta(hours=6)
+        return
     d = dt.date.fromisoformat(event["date"])
     for k in range(DAYS_BEFORE, -1, -1):
         day = d - dt.timedelta(days=k)
@@ -114,7 +125,23 @@ def cycles(event: dict, hours=(0, 6, 12, 18)):
 # --- era loaders: return (image, issued-or-None, sources) or None ---------------
 
 def load_pyba(f: Fetch, event: dict):
-    """Pick the newest PYBA0x per cycle from the day folders around the event."""
+    """Pick the newest PYBA0x per cycle from the day folders around the event.
+
+    An event may instead list its files: "pairs": {valid: [west, east]} (paths under
+    NCEI), for days whose file names carry the wrong time (checked by each chart's
+    own ISSUED block)."""
+    if "pairs" in event:
+        def get_listed(v):
+            p = event["pairs"].get(iso(v))
+            if not p:
+                return None
+            w, e = f.img(NCEI + p[0]), f.img(NCEI + p[1])
+            if not (w and e):
+                return None
+            w, e = cw(w), cw(e)
+            w, e = w.crop((w.width - 1440, 0, w.width, 1728)), e.crop((e.width - 1440, 0, e.width, 1728))
+            return stitch(w, e), None, [NCEI + p[0], NCEI + p[1]]
+        return get_listed
     pairs = {0: ("PYBA02", "PYBA01"), 6: ("PYBA04", "PYBA03"), 12: ("PYBA06", "PYBA05"), 18: ("PYBA08", "PYBA07")}
     of = {c: (h, s) for h, p in pairs.items() for c, s in zip(p, "WE")}
     d = dt.date.fromisoformat(event["date"])
@@ -205,22 +232,30 @@ def iso(t: dt.datetime) -> str:
     return t.strftime("%Y-%m-%dT%H:%MZ")
 
 
-def build(session: requests.Session, out: Path, prev: dict | None = None) -> dict:
+KEEP = ("id", "date", "winner", "era", "title", "label", "dates", "peak", "peak_time", "note", "start", "end")
+
+
+def build(session: requests.Session, out: Path, prev: dict | None = None,
+          events_cfg: list | None = None, folder: str = "eddie", name: str = "eddie.json") -> dict:
     """Build every event's frames, reusing frames already present in out."""
     f = Fetch(session)
+    events_cfg = EVENTS if events_cfg is None else events_cfg
     prev_frames = {e["id"]: {fr["valid"]: fr for fr in e.get("frames", [])} for e in (prev or {}).get("events", [])}
     events = []
-    for ev in EVENTS:
+    for ev in events_cfg:
         hours = (0, 12) if ev["era"] in ("wide", "hand") else (0, 6, 12, 18)
         get = LOADERS[ev["era"]](f, ev)
         frames, missing = [], []
         for v in cycles(ev, hours):
             stamp = v.strftime("%Y%m%d_%HZ")
-            fp, tp = f"eddie/{ev['id']}/{stamp}.png", f"eddie/{ev['id']}/thumbs/{stamp}.png"
+            fp, tp = f"{folder}/{ev['id']}/{stamp}.png", f"{folder}/{ev['id']}/thumbs/{stamp}.png"
             old = prev_frames.get(ev["id"], {}).get(iso(v))
             if old and any(b in src for src in old.get("sources", []) for b in MISFILED):
                 old = None                      # drop frames built from a misfiled folder
             rev = ERA_REV.get(ev["era"], 1)
+            listed = ev.get("pairs", {}).get(iso(v))
+            if old and listed and [s.replace(NCEI, "") for s in old.get("sources", [])] != listed:
+                old = None                      # the event's file list changed for this cycle
             if old and old.get("rev", 1) == rev and (out / fp).exists() and (out / tp).exists():
                 frames.append(old)
                 continue
@@ -247,13 +282,15 @@ def build(session: requests.Session, out: Path, prev: dict | None = None) -> dic
                            "issued": iso(issued) if issued else None,
                            "sources": [s.replace(NCEI, "") for s in srcs]})
         d = dt.date.fromisoformat(ev["date"])
-        events.append({**{k: ev[k] for k in ("id", "date", "winner", "era")}, "frame": FRAME[ev["era"]],
-                       "start": iso(dt.datetime.combine(d - dt.timedelta(days=DAYS_BEFORE), dt.time(), dt.timezone.utc)),
+        start = ev.get("start") or iso(dt.datetime.combine(d - dt.timedelta(days=DAYS_BEFORE), dt.time(), dt.timezone.utc))
+        events.append({**{k: ev[k] for k in KEEP if k in ev}, "frame": FRAME[ev["era"]], "start": start,
                        "frames": frames, "missing": missing})
-        log(f"Eddie {ev['id']}: {len(frames)} frames, {len(missing)} missing {missing or ''}")
-    manifest = {"source": "NCEI ncep-charts archive", "days_before": DAYS_BEFORE, "events": events}
+        log(f"{folder} {ev['id']}: {len(frames)} frames, {len(missing)} missing {missing or ''}")
+    manifest = {"source": "NCEI ncep-charts archive", "events": events}
+    if folder == "eddie":
+        manifest["days_before"] = DAYS_BEFORE
     (out / "data").mkdir(parents=True, exist_ok=True)
-    (out / "data" / "eddie.json").write_text(json.dumps(manifest, indent=1))
+    (out / "data" / name).write_text(json.dumps(manifest, indent=1))
     return manifest
 
 
