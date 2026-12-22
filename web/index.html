@@ -109,7 +109,7 @@ main{flex:1;display:flex;flex-direction:column;min-height:0}
     <button class="nav next" id="next" aria-label="Next chart">›</button>
   </div>
   <nav class="strip" id="strip" aria-label="Charts"></nav>
-  <div class="help"><span>← → change chart · scroll or pinch to zoom · drag to pan · double-click zoom · 0 fit · Space loop · N night</span><span class="spacer"></span><span id="updated"></span><a href="https://www.weather.gov/marine/ptreyes" target="_blank" rel="noopener">Source: NWS Pt. Reyes radiofax</a></div>
+  <div class="help"><span>← → change chart · scroll or pinch to zoom · drag to pan · double-click zoom / reset · 0 fit · Space loop · N night</span><span class="spacer"></span><span id="updated"></span><a href="https://www.weather.gov/marine/ptreyes" target="_blank" rel="noopener">Source: NWS Pt. Reyes radiofax</a></div>
 </main>
 <script>
 {
@@ -223,8 +223,11 @@ function show(i,keepView){
 }
 
 function apply(){sheet.style.transform=`translate(${view.x}px,${view.y}px) scale(${view.s})`}
+let fitView=null;
+// Fitted = the whole chart on screen, as when it first loads.
+const isFitted=()=>fitView&&Math.abs(view.s/fitView.s-1)<0.01&&Math.abs(view.x-fitView.x)<2&&Math.abs(view.y-fitView.y)<2;
 function fit(){const w=sheet.offsetWidth,h=sheet.offsetHeight,W=stage.clientWidth,H=stage.clientHeight;if(!w||!h)return;
-  const s=Math.min(W/w,H/h)*0.98;view={s,x:(W-w*s)/2,y:(H-h*s)/2};apply();}
+  const s=Math.min(W/w,H/h)*0.98;view={s,x:(W-w*s)/2,y:(H-h*s)/2};fitView={...view};apply();}
 function zoomAt(f,cx,cy){const ns=Math.max(0.05,Math.min(4,view.s*f));f=ns/view.s;view.x=cx-(cx-view.x)*f;view.y=cy-(cy-view.y)*f;view.s=ns;apply();}
 
 function load(keepIdx){
@@ -305,7 +308,8 @@ async function play(){
 $('play').onclick=()=>play();
 
 stage.addEventListener('wheel',e=>{e.preventDefault();const r=stage.getBoundingClientRect();zoomAt(Math.exp(-e.deltaY*0.0015),e.clientX-r.left,e.clientY-r.top)},{passive:false});
-stage.addEventListener('dblclick',e=>{if(e.target.closest('.nav'))return;const r=stage.getBoundingClientRect();zoomAt(2,e.clientX-r.left,e.clientY-r.top)});
+// Double-click: back to the fitted size if zoomed or moved; otherwise zoom in 2x at that spot.
+stage.addEventListener('dblclick',e=>{if(e.target.closest('.nav'))return;if(!isFitted())return fit();const r=stage.getBoundingClientRect();zoomAt(2,e.clientX-r.left,e.clientY-r.top)});
 const ptrs=new Map();let pinch=null;
 stage.addEventListener('pointerdown',e=>{if(e.target.closest('.nav'))return;stage.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});stage.classList.add('drag');
   if(ptrs.size===2){const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y)};}});
