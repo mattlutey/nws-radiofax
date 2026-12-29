@@ -134,14 +134,23 @@ def load_previous(session: requests.Session, site_url: str | None, out: Path) ->
     if not site_url:
         p = out / "data" / "manifest.json"
         return json.loads(p.read_text()) if p.exists() else empty
+    local = out / "data" / "manifest.json"          # copy kept in the Actions cache
     try:
         r = session.get(f"{site_url.rstrip('/')}/data/manifest.json", timeout=30)
         if r.status_code == 200:
             return r.json()
-        log(f"No previous manifest (HTTP {r.status_code}); starting fresh")
+        problem = f"HTTP {r.status_code}"
     except (requests.RequestException, ValueError) as e:
-        log(f"Could not load previous manifest: {e}; starting fresh")
-    return empty
+        problem = str(e)
+    # The live site didn't answer (e.g. while a new domain's DNS or HTTPS settles).
+    # Never start an empty archive over a real one: use the cached copy, or stop.
+    if local.exists():
+        log(f"Live manifest unavailable ({problem}); using the cached copy")
+        return json.loads(local.read_text())
+    if problem == "HTTP 404":
+        log("No previous manifest (HTTP 404); starting fresh")
+        return empty
+    sys.exit(f"Live manifest unavailable ({problem}) and no cached copy; not publishing.")
 
 
 def restore_files(session, site_url, out: Path, paths: list[str]) -> set[str]:
@@ -300,6 +309,9 @@ def main():
     restore += [p for it in prev_singles.values() for p in (it["file"], it["thumb"])]
     missing = restore_files(s, args.site_url, out, restore)
     log(f"Archive: {len(keep)} analyses ({len(restore) - len(missing)} files present or restored)")
+    if missing and len(missing) > max(10, len(restore) // 10):
+        # Losing this many at once means the site was unreachable, not that files are gone.
+        sys.exit(f"Could not restore {len(missing)} of {len(restore)} archive files; not publishing.")
     if missing:
         log(f"Could not restore {len(missing)} files; dropping them from manifest")
         keep = {v: a for v, a in keep.items() if a["file"] not in missing}
@@ -317,7 +329,7 @@ def main():
                     events_prev[mod] = r.json()
             except (requests.RequestException, ValueError):
                 pass
-        elif (out / "data" / fname).exists():
+        if mod not in events_prev and (out / "data" / fname).exists():
             events_prev[mod] = json.loads((out / "data" / fname).read_text())
 
     new_lm = dict(prev_lm)
