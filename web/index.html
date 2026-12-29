@@ -249,7 +249,10 @@ let fitView=null;
 const isFitted=()=>fitView&&Math.abs(view.s/fitView.s-1)<0.01&&Math.abs(view.x-fitView.x)<2&&Math.abs(view.y-fitView.y)<2;
 function fit(){const w=sheet.offsetWidth,h=sheet.offsetHeight,W=stage.clientWidth,H=stage.clientHeight;if(!w||!h)return;
   const s=Math.min(W/w,H/h)*0.98;view={s,x:(W-w*s)/2,y:(H-h*s)/2};fitView={...view};apply();}
-function zoomAt(f,cx,cy){const ns=Math.max(0.05,Math.min(4,view.s*f));f=ns/view.s;view.x=cx-(cx-view.x)*f;view.y=cy-(cy-view.y)*f;view.s=ns;apply();}
+// Can't zoom out past the fitted size: reaching it snaps back to the centered, fitted view.
+function zoomAt(f,cx,cy){const min=fitView?fitView.s:0.05,ns=Math.min(4,view.s*f);
+  if(ns<=min*1.001){if(fitView){view={...fitView};apply();}return;}
+  f=ns/view.s;view.x=cx-(cx-view.x)*f;view.y=cy-(cy-view.y)*f;view.s=ns;apply();}
 
 function load(keepIdx){
   if(!SETS[setKey])setKey='surface';
