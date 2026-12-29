@@ -1,6 +1,6 @@
 # Radiofax Charts - Pt. Reyes, CA
 
-**Live site: https://mattlutey.github.io/nws-radiofax/**
+**Live site: https://npacradiofax.com**
 
 NOAA Pacific surface analyses from the [NWS Point Reyes radiofax page](https://www.weather.gov/marine/ptreyes), with the West (Part 2) and East (Part 1) charts combined into one full-Pacific chart. It updates automatically and keeps every combined chart in an archive.
 
@@ -22,6 +22,9 @@ NOAA only serves the latest charts, but NCEI keeps a permanent archive (`ncei.no
 ## Storage
 - Each combined chart plus its thumbnail is about 140 KB. At 4 a day, that's roughly 200 MB a year.
 - GitHub Pages sites must stay under 1 GB. The archive is kept forever (`--keep-days 0`) until the site reaches 900 MB (`--max-mb 900`, about 4 years). After that, the oldest charts are dropped one at a time to make room.
+
+## Custom domain
+The site is served at `npacradiofax.com` (registered and DNS at Cloudflare). DNS: four apex A records to GitHub Pages (185.199.108–111.153) and `www` CNAME to `mattlutey.github.io`, all **DNS only** (grey cloud; proxying breaks GitHub's HTTPS certificate). The domain is set in repo Settings → Pages, and the old `mattlutey.github.io/nws-radiofax/` address redirects to it. If the live site can't be reached during an update, `update.py` falls back to the Actions cache rather than starting an empty archive.
 
 ## Settings (in the workflow file)
 - Archive length: `--keep-days` (0 = forever) and `--max-mb`.
